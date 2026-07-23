@@ -58,19 +58,37 @@ reminders upcoming [days]                  # due within N days (default 7)
 reminders search <query>                   # search titles + notes
 ```
 
-## Agent-native output
+## Scripting & agent use
 
-The CLI detects its audience: **human-readable on a TTY, JSON when stdout is piped** — which is always the case when an agent or script invokes it. No need to remember `--json`.
+Output is **human-readable by default, even when piped** — JSON is explicit opt-in, like `gh`/`linear`/`jira`:
 
-- Force either way: `--json` / `-o json`, or `--plain` / `-o plain`
-- Errors are structured too: `{"error": "..."}` on stderr (plain `error: ...` on a TTY), exit code 1
-- `delete` refuses to prompt when stdin isn't a terminal — pass `--force` in scripts
-- Mutations (`add`, `done`, `edit`, `delete`) return the affected reminder(s) as JSON, so agents can chain on `id`
+- Per command: `--json` or `-o json` (`--plain` / `-o plain` forces text)
+- Session-wide: `REMINDERS_JSON=1` or `REMINDERS_OUTPUT=json`
+- Machine-readable contract: `reminders schema`
+
+**Every command supports `--json`, including writes** — mutations return the affected object(s), so agents never scrape prose:
 
 ```console
-$ reminders today | jq '.[].title'        # just works, no flags needed
-$ reminders done a1b2c3d4 | jq -r '.[0].id'
+$ reminders add "Ship v1" -d friday --json | jq -r .id   # -> a1b2c3d4
+$ reminders done a1b2c3d4 --json | jq .[0].completionDate
+$ reminders delete a1b2c3d4 --force --json               # -> array of deleted objects
 ```
+
+**Errors**: with JSON on, stderr carries a structured envelope with a stable `code` (branch on the code, not the message):
+
+```json
+{"error": {"code": "not_found", "message": "no reminder matches id 'ZZZZZZZZ'", "detail": "ZZZZZZZZ"}}
+```
+
+Exit codes: `0` success, `1` operational error (not found, access denied…), `2` bad arguments/usage. Codes: `usage`, `unknown_flag`, `missing_value`, `invalid_input`, `access_denied`, `not_found`, `ambiguous`, `list_not_found`, `no_default_list`, `internal`.
+
+**JSON field contract** (nil optionals are *omitted*, never `null`):
+
+| Always present | Omitted when empty |
+|---|---|
+| `id`, `title`, `list`, `completed`, `allDay`, `priority` | `dueDate`, `startDate`, `recurrence`, `location`, `notes`, `url`, `completionDate` |
+
+`delete` refuses to prompt when stdin isn't a terminal — pass `--force` in scripts.
 
 ### IDs
 
@@ -128,7 +146,7 @@ $ reminders search invoice --completed
 
 - **Reads and writes go through EventKit only** (`EKEventStore` save/remove with commit), so Reminders and iCloud own every mutation and sync stays authoritative. There is no SQLite read or write path — unlike remctl, which reads the database directly (requiring Full Disk Access) and must carefully avoid writing to it. No SQLite access, no Full Disk Access prompt, no sync-corruption risk.
 - **Startup is ~40 ms** and RSS is a few MB — it's a single statically-linked-ish Swift binary with no argument-parser or async-runtime dependencies.
-- **Agent-native I/O**: TTY → human text, pipe → JSON (both stdout and stderr), `--force` required for deletes without a TTY. No interactive prompts can hang an agent.
+- **Agent-friendly I/O**: human text by default, explicit JSON opt-in (`--json`, `REMINDERS_JSON=1`), structured error envelopes with stable codes, exit 2 for bad args, `--force` required for deletes without a TTY. No interactive prompts can hang an agent. See `reminders schema` and [SKILL.md](SKILL.md).
 - Covers the full public reminder surface from Apple's [Creating events and reminders](https://developer.apple.com/documentation/eventkit/creating-events-and-reminders) doc: CRUD, due/start dates, completion, time alarms, recurrence rules, and location alarms.
 - Not supported (EventKit doesn't expose them): subtasks, tags, flagged, sections, attachments, smart lists. Use [remctl](https://github.com/viticci/remctl) if you need those.
 

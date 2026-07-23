@@ -65,6 +65,25 @@ struct ReminderJSON: Codable {
     }
 }
 
+/// Structured error envelope: {"error": {"code": ..., "message": ..., "detail": ...}}
+struct ErrorEnvelope: Encodable {
+    struct Body: Encodable {
+        let code: String
+        let message: String
+        let detail: String?
+    }
+    let error: Body
+}
+
+func errorJSON(code: String, message: String, detail: String? = nil) -> String {
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+    guard let data = try? encoder.encode(ErrorEnvelope(error: .init(code: code, message: message, detail: detail))) else {
+        return "{\"error\":{\"code\":\"internal\",\"message\":\"encoding failure\"}}"
+    }
+    return String(decoding: data, as: UTF8.self)
+}
+
 func printJSON<T: Encodable>(_ value: T) throws {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

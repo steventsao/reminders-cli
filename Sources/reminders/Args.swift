@@ -14,6 +14,16 @@ enum CLIError: Error, CustomStringConvertible {
         case .invalidInput(let msg): return msg
         }
     }
+
+    /// Stable machine-readable code for JSON error envelopes.
+    var code: String {
+        switch self {
+        case .usage: return "usage"
+        case .unknownFlag: return "unknown_flag"
+        case .missingValue: return "missing_value"
+        case .invalidInput: return "invalid_input"
+        }
+    }
 }
 
 /// Minimal hand-rolled argument parser: positionals, `--flag value`, `--flag=value`, bool flags, short aliases.
@@ -83,8 +93,9 @@ struct Arguments {
 
     func has(_ key: String) -> Bool { flags.contains(key) }
 
-    /// Audience detection: explicit --json/-o json forces JSON, --plain/-o plain forces text,
-    /// otherwise JSON when stdout is not a TTY (i.e. piped — always true for agents/scripts).
+    /// Output mode: human-readable by default (even when piped). JSON is opt-in via
+    /// --json/-o json, REMINDERS_JSON=1, or REMINDERS_OUTPUT=json. --plain/-o plain
+    /// forces text and beats everything.
     var wantsJSON: Bool {
         Arguments.wantsJSON(flags: flags, output: values["output"])
     }
@@ -92,6 +103,9 @@ struct Arguments {
     static func wantsJSON(flags: Set<String>, output: String?) -> Bool {
         if flags.contains("plain") || output == "plain" || output == "text" || output == "table" { return false }
         if flags.contains("json") || output == "json" { return true }
-        return isatty(STDOUT_FILENO) == 0
+        let env = ProcessInfo.processInfo.environment
+        if let v = env["REMINDERS_OUTPUT"]?.lowercased() { return v == "json" }
+        if let v = env["REMINDERS_JSON"] { return v == "1" || v.lowercased() == "true" }
+        return false
     }
 }

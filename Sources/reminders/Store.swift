@@ -23,6 +23,25 @@ enum StoreError: Error, CustomStringConvertible {
             return "no default reminders list; pass --list"
         }
     }
+
+    /// Stable machine-readable code for JSON error envelopes.
+    var code: String {
+        switch self {
+        case .accessDenied: return "access_denied"
+        case .notFound: return "not_found"
+        case .ambiguous: return "ambiguous"
+        case .listNotFound: return "list_not_found"
+        case .noDefaultList: return "no_default_list"
+        }
+    }
+
+    /// The offending id or list name, when applicable.
+    var detail: String? {
+        switch self {
+        case .notFound(let id), .ambiguous(let id, _), .listNotFound(let id): return id
+        default: return nil
+        }
+    }
 }
 
 /// Display ID: first 8 chars of the EventKit identifier, dash-free. Unique-prefix addressable.
