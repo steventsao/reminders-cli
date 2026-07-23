@@ -1,0 +1,317 @@
+import EventKit
+import Foundation
+
+enum Commands {
+    static let version = "1.0.0"
+
+    static func run(_ argv: [String]) async throws {
+        if argv.first == "--version" {
+            print("reminders \(version)")
+            return
+        }
+        guard let command = argv.first, !command.hasPrefix("-") else {
+            print(usage)
+            return
+        }
+        let args = try Arguments.parse(Array(argv.dropFirst()))
+        if args.has("help") {
+            print(usage)
+            return
+        }
+
+        let store = Store()
+        try await store.authorize()
+
+        switch command {
+        case "lists": try await lists(store, args)
+        case "list", "ls": try await list(store, args)
+        case "add": try await add(store, args)
+        case "show": try await show(store, args)
+        case "edit": try await edit(store, args)
+        case "done", "complete": try await setCompleted(store, args, completed: true)
+        case "undone", "uncomplete": try await setCompleted(store, args, completed: false)
+        case "delete", "rm": try await delete(store, args)
+        case "today": try await today(store, args)
+        case "overdue": try await overdue(store, args)
+        case "upcoming": try await upcoming(store, args)
+        case "search": try await search(store, args)
+        default:
+            throw CLIError.usage("unknown command '\(command)'\n\n\(usage)")
+        }
+    }
+
+    // MARK: - lists
+
+    private static func lists(_ store: Store, _ args: Arguments) async throws {
+        let calendars = store.lists()
+        var counts: [String: Int] = [:]
+        if args.has("all") || args.wantsJSON {
+            for r in await store.allReminders() where !r.isCompleted {
+                counts[r.calendar.calendarIdentifier, default: 0] += 1
+            }
+        }
+        if args.wantsJSON {
+            struct ListJSON: Codable { let name: String; let incomplete: Int; let source: String }
+            try printJSON(calendars.map {
+                ListJSON(name: $0.title, incomplete: counts[$0.calendarIdentifier] ?? 0, source: $0.source.title)
+            })
+        } else {
+            for cal in calendars {
+                let count = counts[cal.calendarIdentifier].map { " (\($0))" } ?? ""
+                print("\(cal.title)\(count)")
+            }
+        }
+    }
+
+    // MARK: - list
+
+    private static func list(_ store: Store, _ args: Arguments) async throws {
+        var reminders = await store.allReminders()
+        var showList = true
+        if let name = args.value("list") ?? args.positional.first {
+            let cal = try store.calendar(named: name)
+            reminders = reminders.filter { $0.calendar.calendarIdentifier == cal.calendarIdentifier }
+            showList = false
+        }
+        reminders = applyCompletionFilter(reminders, args)
+        try emit(reminders, json: args.wantsJSON, showList: showList)
+    }
+
+    // MARK: - add
+
+    private static func add(_ store: Store, _ args: Arguments) async throws {
+        let title = args.positional.joined(separator: " ")
+        guard !title.isEmpty else { throw CLIError.usage("usage: reminders add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]") }
+
+        let reminder = EKReminder(eventStore: store.eventStore)
+        reminder.title = args.value("title") ?? title
+        reminder.calendar = try args.value("list").map { try store.calendar(named: $0) } ?? store.defaultCalendar()
+
+        if let dueRaw = args.value("due") {
+            guard let due = DueParser.parse(dueRaw) else {
+                throw CLIError.invalidInput("could not parse due date '\(dueRaw)' (e.g. today, tomorrow, 2026-08-01 09:30, friday at 3pm, +3d)")
+            }
+            store.apply(due: due, to: reminder)
+        }
+        if let p = args.value("priority") { reminder.priority = try parsePriority(p) }
+        if let notes = args.value("notes") { reminder.notes = notes }
+        if let urlRaw = args.value("url") {
+            guard let url = URL(string: urlRaw) else { throw CLIError.invalidInput("invalid url '\(urlRaw)'") }
+            reminder.url = url
+        }
+
+        try store.save(reminder)
+        if args.wantsJSON {
+            try printJSON(ReminderJSON(reminder))
+        } else {
+            print("Created \(shortID(reminder.calendarItemIdentifier)) \(reminder.title ?? "") (\(reminder.calendar.title))")
+        }
+    }
+
+    // MARK: - show
+
+    private static func show(_ store: Store, _ args: Arguments) async throws {
+        let r = try await resolveOne(store, args)
+        if args.wantsJSON { try printJSON(ReminderJSON(r)) } else { printDetail(r) }
+    }
+
+    // MARK: - edit
+
+    private static func edit(_ store: Store, _ args: Arguments) async throws {
+        let r = try await resolveOne(store, args)
+        var changed = false
+
+        if let title = args.value("title") { r.title = title; changed = true }
+        if args.positional.count > 1 {
+            r.title = args.positional.dropFirst().joined(separator: " ")
+            changed = true
+        }
+        if let listName = args.value("list") {
+            r.calendar = try store.calendar(named: listName)
+            changed = true
+        }
+        if let dueRaw = args.value("due") {
+            if dueRaw == "clear" {
+                store.apply(due: nil, to: r)
+            } else {
+                guard let due = DueParser.parse(dueRaw) else {
+                    throw CLIError.invalidInput("could not parse due date '\(dueRaw)' (or use 'clear')")
+                }
+                store.apply(due: due, to: r)
+            }
+            changed = true
+        }
+        if let p = args.value("priority") { r.priority = try parsePriority(p); changed = true }
+        if let notes = args.value("notes") { r.notes = notes.isEmpty ? nil : notes; changed = true }
+        if let urlRaw = args.value("url") {
+            r.url = urlRaw == "clear" ? nil : URL(string: urlRaw)
+            changed = true
+        }
+        guard changed else { throw CLIError.usage("nothing to change; pass --title/-l/-d/-p/--notes/--url") }
+
+        try store.save(r)
+        if args.wantsJSON {
+            try printJSON(ReminderJSON(r))
+        } else {
+            print("Updated \(shortID(r.calendarItemIdentifier)) \(r.title ?? "")")
+        }
+    }
+
+    // MARK: - done / undone
+
+    private static func setCompleted(_ store: Store, _ args: Arguments, completed: Bool) async throws {
+        guard !args.positional.isEmpty else {
+            throw CLIError.usage("usage: reminders \(completed ? "done" : "undone") <id> [id...]")
+        }
+        let verb = completed ? "Completed" : "Uncompleted"
+        for id in args.positional {
+            let all = await store.allReminders()
+            let r = try store.resolve(id, in: all)
+            r.isCompleted = completed
+            try store.save(r)
+            if args.wantsJSON {
+                try printJSON(ReminderJSON(r))
+            } else {
+                print("\(verb) \(shortID(r.calendarItemIdentifier)) \(r.title ?? "")")
+            }
+        }
+    }
+
+    // MARK: - delete
+
+    private static func delete(_ store: Store, _ args: Arguments) async throws {
+        guard !args.positional.isEmpty else { throw CLIError.usage("usage: reminders delete <id> [id...] [--force]") }
+        let all = await store.allReminders()
+        let targets = try args.positional.map { try store.resolve($0, in: all) }
+
+        if !args.has("force") && isatty(STDIN_FILENO) != 0 {
+            fputs("Delete \(targets.count) reminder(s)? [y/N] ", stderr)
+            guard readLine()?.lowercased() == "y" else {
+                fputs("Aborted.\n", stderr)
+                return
+            }
+        } else if !args.has("force") {
+            throw CLIError.usage("delete requires --force when stdin is not a terminal")
+        }
+
+        var deleted: [ReminderJSON] = []
+        for r in targets {
+            deleted.append(ReminderJSON(r))
+            try store.delete(r)
+            if !args.wantsJSON { print("Deleted \(shortID(r.calendarItemIdentifier)) \(r.title ?? "")") }
+        }
+        if args.wantsJSON { try printJSON(deleted) }
+    }
+
+    // MARK: - today / overdue / upcoming
+
+    private static func today(_ store: Store, _ args: Arguments) async throws {
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        let end = cal.date(byAdding: .day, value: 1, to: start)!
+        let reminders = await store.allReminders().filter { r in
+            guard !r.isCompleted, let d = dueDate(r) else { return false }
+            return d < end
+        }
+        try emit(reminders, json: args.wantsJSON, showList: true)
+    }
+
+    private static func overdue(_ store: Store, _ args: Arguments) async throws {
+        let start = Calendar.current.startOfDay(for: Date())
+        let reminders = await store.allReminders().filter { r in
+            guard !r.isCompleted, let d = dueDate(r) else { return false }
+            return d < start
+        }
+        try emit(reminders, json: args.wantsJSON, showList: true)
+    }
+
+    private static func upcoming(_ store: Store, _ args: Arguments) async throws {
+        let days = try args.value("days").map { raw -> Int in
+            guard let n = Int(raw), n > 0 else { throw CLIError.invalidInput("--days must be a positive integer") }
+            return n
+        } ?? (args.positional.first.flatMap(Int.init) ?? 7)
+        let cal = Calendar.current
+        let start = cal.startOfDay(for: Date())
+        let end = cal.date(byAdding: .day, value: days + 1, to: start)!
+        let reminders = await store.allReminders().filter { r in
+            guard !r.isCompleted, let d = dueDate(r) else { return false }
+            return d >= start && d < end
+        }
+        try emit(reminders, json: args.wantsJSON, showList: true)
+    }
+
+    // MARK: - search
+
+    private static func search(_ store: Store, _ args: Arguments) async throws {
+        let query = args.positional.joined(separator: " ")
+        guard !query.isEmpty else { throw CLIError.usage("usage: reminders search <query> [--completed]") }
+        var reminders = await store.allReminders().filter { r in
+            (r.title ?? "").localizedCaseInsensitiveContains(query)
+                || (r.notes ?? "").localizedCaseInsensitiveContains(query)
+        }
+        reminders = applyCompletionFilter(reminders, args)
+        try emit(reminders, json: args.wantsJSON, showList: true)
+    }
+
+    // MARK: - helpers
+
+    private static func dueDate(_ r: EKReminder) -> Date? {
+        r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+    }
+
+    private static func applyCompletionFilter(_ reminders: [EKReminder], _ args: Arguments) -> [EKReminder] {
+        if args.has("all") { return reminders }
+        if args.has("completed") { return reminders.filter(\.isCompleted) }
+        return reminders.filter { !$0.isCompleted }
+    }
+
+    private static func resolveOne(_ store: Store, _ args: Arguments) async throws -> EKReminder {
+        guard let id = args.positional.first else {
+            throw CLIError.usage("missing reminder id")
+        }
+        let all = await store.allReminders()
+        return try store.resolve(id, in: all)
+    }
+
+    // MARK: - usage
+
+    static let usage = """
+        reminders — fast, minimal CLI for Apple Reminders
+
+        Usage: reminders <command> [args] [flags]
+
+        Commands:
+          lists                          Show all lists
+          list, ls [list] [--all|--completed]
+                                         Show reminders (default: incomplete, all lists)
+          add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]
+                                         Create a reminder
+          show <id>                      Show reminder details
+          edit <id> [new title] [-l list] [-d due|clear] [-p priority] [--notes text] [--url url|clear]
+                                         Update a reminder
+          done <id> [id...]              Mark complete
+          undone <id> [id...]            Mark incomplete
+          delete, rm <id> [id...] [-f]   Delete reminders
+          today                          Due or overdue today
+          overdue                        Past due
+          upcoming [days]                Due in the next N days (default 7)
+          search <query>                 Search titles and notes
+
+        Flags:
+          --json / -o json               Machine-readable output
+          -l, --list <name>              Target list
+          -d, --due <date>               today, tomorrow, tonight, eod, now, +3d, +2w, +6h,
+                                         in 3 hours, friday, next friday at 3pm, 5pm, 17:30,
+                                         2026-08-01, "2026-08-01 09:30" (or 'clear' on edit)
+          -p, --priority <level>         none | low | medium | high
+          -f, --force                    Skip delete confirmation
+          -h, --help                     Show this help
+
+        Examples:
+          reminders add "Buy milk" -l Groceries -d "tomorrow 9am" -p high
+          reminders list Work
+          reminders today --json
+          reminders done a1b2c3d4
+          reminders edit a1b2c3d4 -d "+3d"
+        """
+}
