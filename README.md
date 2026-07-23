@@ -99,7 +99,7 @@ $ reminders search invoice --completed
 
 ## Design notes
 
-- **Reads and writes go through EventKit only**, so iCloud sync, sharing, and Reminders.app stay authoritative. No SQLite access, no Full Disk Access prompt.
+- **Reads and writes go through EventKit only** (`EKEventStore` save/remove with commit), so Reminders and iCloud own every mutation and sync stays authoritative. There is no SQLite read or write path — unlike remctl, which reads the database directly (requiring Full Disk Access) and must carefully avoid writing to it. No SQLite access, no Full Disk Access prompt, no sync-corruption risk.
 - **Startup is ~40 ms** and RSS is a few MB — it's a single statically-linked-ish Swift binary with no argument-parser or async-runtime dependencies.
 - Not supported (EventKit doesn't expose them): subtasks, tags, flagged, sections, attachments, smart lists. Use [remctl](https://github.com/viticci/remctl) if you need those.
 
