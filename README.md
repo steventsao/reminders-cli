@@ -58,7 +58,19 @@ reminders upcoming [days]                  # due within N days (default 7)
 reminders search <query>                   # search titles + notes
 ```
 
-Every read command supports `--json` (or `-o json`) for scripting.
+## Agent-native output
+
+The CLI detects its audience: **human-readable on a TTY, JSON when stdout is piped** — which is always the case when an agent or script invokes it. No need to remember `--json`.
+
+- Force either way: `--json` / `-o json`, or `--plain` / `-o plain`
+- Errors are structured too: `{"error": "..."}` on stderr (plain `error: ...` on a TTY), exit code 1
+- `delete` refuses to prompt when stdin isn't a terminal — pass `--force` in scripts
+- Mutations (`add`, `done`, `edit`, `delete`) return the affected reminder(s) as JSON, so agents can chain on `id`
+
+```console
+$ reminders today | jq '.[].title'        # just works, no flags needed
+$ reminders done a1b2c3d4 | jq -r '.[0].id'
+```
 
 ### IDs
 
@@ -116,6 +128,7 @@ $ reminders search invoice --completed
 
 - **Reads and writes go through EventKit only** (`EKEventStore` save/remove with commit), so Reminders and iCloud own every mutation and sync stays authoritative. There is no SQLite read or write path — unlike remctl, which reads the database directly (requiring Full Disk Access) and must carefully avoid writing to it. No SQLite access, no Full Disk Access prompt, no sync-corruption risk.
 - **Startup is ~40 ms** and RSS is a few MB — it's a single statically-linked-ish Swift binary with no argument-parser or async-runtime dependencies.
+- **Agent-native I/O**: TTY → human text, pipe → JSON (both stdout and stderr), `--force` required for deletes without a TTY. No interactive prompts can hang an agent.
 - Covers the full public reminder surface from Apple's [Creating events and reminders](https://developer.apple.com/documentation/eventkit/creating-events-and-reminders) doc: CRUD, due/start dates, completion, time alarms, recurrence rules, and location alarms.
 - Not supported (EventKit doesn't expose them): subtasks, tags, flagged, sections, attachments, smart lists. Use [remctl](https://github.com/viticci/remctl) if you need those.
 

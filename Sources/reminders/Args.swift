@@ -27,7 +27,7 @@ struct Arguments {
         "repeat", "location", "radius", "start",
     ]
     static let boolFlags: Set<String> = [
-        "json", "completed", "all", "force", "no-color", "help", "version", "on-leave",
+        "json", "plain", "completed", "all", "force", "no-color", "help", "version", "on-leave",
     ]
     static let shorts: [String: String] = [
         "l": "list", "d": "due", "p": "priority", "o": "output", "f": "force", "n": "notes",
@@ -83,6 +83,15 @@ struct Arguments {
 
     func has(_ key: String) -> Bool { flags.contains(key) }
 
-    /// True when machine-readable JSON output is requested (`--json` or `-o json`).
-    var wantsJSON: Bool { flags.contains("json") || values["output"] == "json" }
+    /// Audience detection: explicit --json/-o json forces JSON, --plain/-o plain forces text,
+    /// otherwise JSON when stdout is not a TTY (i.e. piped — always true for agents/scripts).
+    var wantsJSON: Bool {
+        Arguments.wantsJSON(flags: flags, output: values["output"])
+    }
+
+    static func wantsJSON(flags: Set<String>, output: String?) -> Bool {
+        if flags.contains("plain") || output == "plain" || output == "text" || output == "table" { return false }
+        if flags.contains("json") || output == "json" { return true }
+        return isatty(STDOUT_FILENO) == 0
+    }
 }

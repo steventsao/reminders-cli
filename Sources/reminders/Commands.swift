@@ -207,17 +207,16 @@ enum Commands {
             throw CLIError.usage("usage: reminders \(completed ? "done" : "undone") <id> [id...]")
         }
         let verb = completed ? "Completed" : "Uncompleted"
+        var updated: [ReminderJSON] = []
         for id in args.positional {
             let all = await store.allReminders()
             let r = try store.resolve(id, in: all)
             r.isCompleted = completed
             try store.save(r)
-            if args.wantsJSON {
-                try printJSON(ReminderJSON(r))
-            } else {
-                print("\(verb) \(shortID(r.calendarItemIdentifier)) \(r.title ?? "")")
-            }
+            updated.append(ReminderJSON(r))
+            if !args.wantsJSON { print("\(verb) \(shortID(r.calendarItemIdentifier)) \(r.title ?? "")") }
         }
+        if args.wantsJSON { try printJSON(updated) }
     }
 
     // MARK: - delete
@@ -349,7 +348,8 @@ enum Commands {
           search <query>                 Search titles and notes
 
         Flags:
-          --json / -o json               Machine-readable output
+          --json / -o json               JSON output (default when stdout is piped)
+          --plain / -o plain             Human-readable output (default on a TTY)
           -l, --list <name>              Target list
           -d, --due <date>               today, tomorrow, tonight, eod, now, +3d, +2w, +6h,
                                          in 3 hours, friday, next friday at 3pm, 5pm, 17:30,
