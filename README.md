@@ -30,7 +30,15 @@ This project aims for the intersection: **fast, tiny, safe, scriptable** — and
 
 ## Install
 
-Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`).
+**Prebuilt binary** (macOS 13+, universal — Intel + Apple Silicon) from [Releases](https://github.com/steventsao/reminders-cli/releases):
+
+```sh
+curl -LO https://github.com/steventsao/reminders-cli/releases/latest/download/reminders-darwin-universal.tar.gz
+tar xzf reminders-darwin-universal.tar.gz
+mkdir -p ~/.local/bin && mv reminders ~/.local/bin/reminders
+```
+
+**From source** (requires Xcode Command Line Tools: `xcode-select --install`):
 
 ```sh
 git clone https://github.com/steventsao/reminders-cli.git
