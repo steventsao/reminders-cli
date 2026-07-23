@@ -99,6 +99,22 @@ enum Commands {
             guard let url = URL(string: urlRaw) else { throw CLIError.invalidInput("invalid url '\(urlRaw)'") }
             reminder.url = url
         }
+        if let startRaw = args.value("start") {
+            guard let parsed = DueParser.parse(startRaw) else {
+                throw CLIError.invalidInput("could not parse start date '\(startRaw)'")
+            }
+            var comps = parsed.components
+            comps.timeZone = .current
+            reminder.startDateComponents = comps
+        }
+        if let repeatRaw = args.value("repeat") {
+            reminder.recurrenceRules = [try parseRecurrence(repeatRaw)]
+        }
+        if let locRaw = args.value("location") {
+            let (lat, lng) = try store.parseLocation(locRaw)
+            store.applyLocation(latitude: lat, longitude: lng, radius: try parseRadius(args),
+                                onLeave: args.has("on-leave"), to: reminder)
+        }
 
         try store.save(reminder)
         if args.wantsJSON {
@@ -147,7 +163,34 @@ enum Commands {
             r.url = urlRaw == "clear" ? nil : URL(string: urlRaw)
             changed = true
         }
-        guard changed else { throw CLIError.usage("nothing to change; pass --title/-l/-d/-p/--notes/--url") }
+        if let startRaw = args.value("start") {
+            if startRaw == "clear" {
+                r.startDateComponents = nil
+            } else {
+                guard let parsed = DueParser.parse(startRaw) else {
+                    throw CLIError.invalidInput("could not parse start date '\(startRaw)' (or use 'clear')")
+                }
+                var comps = parsed.components
+                comps.timeZone = .current
+                r.startDateComponents = comps
+            }
+            changed = true
+        }
+        if let repeatRaw = args.value("repeat") {
+            r.recurrenceRules = repeatRaw == "clear" ? nil : [try parseRecurrence(repeatRaw)]
+            changed = true
+        }
+        if let locRaw = args.value("location") {
+            if locRaw == "clear" || locRaw == "none" {
+                store.clearLocation(from: r)
+            } else {
+                let (lat, lng) = try store.parseLocation(locRaw)
+                store.applyLocation(latitude: lat, longitude: lng, radius: try parseRadius(args),
+                                    onLeave: args.has("on-leave"), to: r)
+            }
+            changed = true
+        }
+        guard changed else { throw CLIError.usage("nothing to change; pass --title/-l/-d/-p/--notes/--url/--start/--repeat/--location") }
 
         try store.save(r)
         if args.wantsJSON {
@@ -255,6 +298,12 @@ enum Commands {
 
     // MARK: - helpers
 
+    private static func parseRadius(_ args: Arguments) throws -> Double {
+        guard let raw = args.value("radius") else { return 100 }
+        guard let r = Double(raw), r > 0 else { throw CLIError.invalidInput("--radius must be meters > 0") }
+        return r
+    }
+
     private static func dueDate(_ r: EKReminder) -> Date? {
         r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
     }
@@ -285,9 +334,11 @@ enum Commands {
           list, ls [list] [--all|--completed]
                                          Show reminders (default: incomplete, all lists)
           add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]
+                      [--start date] [-r pattern] [--location lat,lng] [--radius m] [--on-leave]
                                          Create a reminder
           show <id>                      Show reminder details
           edit <id> [new title] [-l list] [-d due|clear] [-p priority] [--notes text] [--url url|clear]
+                      [--start date|clear] [-r pattern|clear] [--location lat,lng|clear] [--radius m] [--on-leave]
                                          Update a reminder
           done <id> [id...]              Mark complete
           undone <id> [id...]            Mark incomplete
@@ -304,11 +355,17 @@ enum Commands {
                                          in 3 hours, friday, next friday at 3pm, 5pm, 17:30,
                                          2026-08-01, "2026-08-01 09:30" (or 'clear' on edit)
           -p, --priority <level>         none | low | medium | high
+          -r, --repeat <pattern>         daily | weekly | monthly | yearly | weekdays | "every 2 weeks"
+          --start <date>                 Start date (same forms as --due)
+          --location <lat,lng>           Geofence alarm (fires on arrival; --on-leave for departure)
+          --radius <meters>              Geofence radius (default 100)
           -f, --force                    Skip delete confirmation
           -h, --help                     Show this help
 
         Examples:
           reminders add "Buy milk" -l Groceries -d "tomorrow 9am" -p high
+          reminders add "Pay rent" -d 2026-08-01 -r monthly
+          reminders add "Take out trash" --location "37.3318,-122.0312" --on-leave
           reminders list Work
           reminders today --json
           reminders done a1b2c3d4

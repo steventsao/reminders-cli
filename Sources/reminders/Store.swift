@@ -1,3 +1,4 @@
+import CoreLocation
 import EventKit
 import Foundation
 
@@ -100,20 +101,49 @@ final class Store {
     }
 
     /// Applies a due date to a reminder. Timed dues also get a matching absolute alarm
-    /// so Reminders.app actually fires a notification.
+    /// so Reminders.app actually fires a notification. Location alarms are preserved.
     func apply(due: ParsedDue?, to reminder: EKReminder) {
+        let locationAlarms = (reminder.alarms ?? []).filter { $0.structuredLocation != nil }
         guard let due else {
             reminder.dueDateComponents = nil
-            reminder.alarms = nil
+            reminder.alarms = locationAlarms.isEmpty ? nil : locationAlarms
             return
         }
         var components = due.components
         components.timeZone = .current
         reminder.dueDateComponents = components
         if due.hasTime, let date = due.date {
-            reminder.alarms = [EKAlarm(absoluteDate: date)]
+            reminder.alarms = locationAlarms + [EKAlarm(absoluteDate: date)]
         } else {
-            reminder.alarms = nil
+            reminder.alarms = locationAlarms.isEmpty ? nil : locationAlarms
         }
+    }
+
+    /// Adds a geofence alarm (fires on arrival by default, or departure with onLeave).
+    func applyLocation(latitude: Double, longitude: Double, radius: Double, onLeave: Bool, to reminder: EKReminder) {
+        let location = EKStructuredLocation(title: reminder.title ?? "Location")
+        location.geoLocation = CLLocation(latitude: latitude, longitude: longitude)
+        location.radius = radius
+        let alarm = EKAlarm()
+        alarm.structuredLocation = location
+        alarm.proximity = onLeave ? .leave : .enter
+        var alarms = (reminder.alarms ?? []).filter { $0.structuredLocation == nil }
+        alarms.append(alarm)
+        reminder.alarms = alarms
+    }
+
+    func clearLocation(from reminder: EKReminder) {
+        let remaining = (reminder.alarms ?? []).filter { $0.structuredLocation == nil }
+        reminder.alarms = remaining.isEmpty ? nil : remaining
+    }
+
+    /// Parses a "lat,lng" location value.
+    func parseLocation(_ raw: String) throws -> (lat: Double, lng: Double) {
+        let parts = raw.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        guard parts.count == 2, let lat = Double(parts[0]), let lng = Double(parts[1]),
+              (-90...90).contains(lat), (-180...180).contains(lng) else {
+            throw CLIError.invalidInput("invalid location '\(raw)' (use \"lat,lng\", e.g. \"37.3318,-122.0312\")")
+        }
+        return (lat, lng)
     }
 }

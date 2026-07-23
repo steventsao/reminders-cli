@@ -46,8 +46,9 @@ Make sure `~/.local/bin` is on your `PATH`. On first run, macOS will ask for Rem
 reminders lists                            # all lists (with counts via --all or --json)
 reminders list [list] [--completed|--all]  # reminders (default: incomplete, all lists)
 reminders add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]
+                [--start date] [-r pattern] [--location lat,lng] [--radius m] [--on-leave]
 reminders show <id>                        # full details
-reminders edit <id> [new title] [-l list] [-d due|clear] [-p priority] [--notes text] [--url url|clear]
+reminders edit <id> [new title] [...same flags as add, each also accepting 'clear']
 reminders done <id> [id...]                # mark complete
 reminders undone <id> [id...]              # mark incomplete
 reminders delete <id> [id...] [--force]    # delete (asks for confirmation on a TTY)
@@ -82,10 +83,24 @@ Timed dues get a matching alert; date-only dues become all-day reminders.
 
 `-p none|low|medium|high`
 
+### Recurrence
+
+`-r daily|weekly|monthly|yearly|weekdays` or `"every 2 weeks"` / `"every 3 days"`. On `edit`, `-r clear` removes the repeat. Recurring reminders show a `↻` badge in list output and a `recurrence` field in JSON.
+
+### Location reminders
+
+`--location "37.3318,-122.0312"` adds a geofence alarm that fires when you **arrive** (default) or **leave** (`--on-leave`). `--radius <meters>` sets the geofence size (default 100). On `edit`, `--location clear` removes it. Shown as `📍` in list output and a `location` object in JSON.
+
+### Start dates
+
+`--start <date>` (same date forms as `--due`) sets the reminder's start date; `--start clear` on `edit` removes it. Exposed as `startDate` in JSON.
+
 ## Examples
 
 ```console
 $ reminders add "Ship v1" -l Work -d "friday at 3pm" -p high --url https://github.com
+$ reminders add "Pay rent" -d 2026-08-01 -r monthly
+$ reminders add "Buy milk" -l Groceries --location "37.3318,-122.0312" --radius 200
 $ reminders list Work
 [ ] e4f5a6b7 Ship v1 — due 2026-07-24 15:00 — high
 
@@ -101,6 +116,7 @@ $ reminders search invoice --completed
 
 - **Reads and writes go through EventKit only** (`EKEventStore` save/remove with commit), so Reminders and iCloud own every mutation and sync stays authoritative. There is no SQLite read or write path — unlike remctl, which reads the database directly (requiring Full Disk Access) and must carefully avoid writing to it. No SQLite access, no Full Disk Access prompt, no sync-corruption risk.
 - **Startup is ~40 ms** and RSS is a few MB — it's a single statically-linked-ish Swift binary with no argument-parser or async-runtime dependencies.
+- Covers the full public reminder surface from Apple's [Creating events and reminders](https://developer.apple.com/documentation/eventkit/creating-events-and-reminders) doc: CRUD, due/start dates, completion, time alarms, recurrence rules, and location alarms.
 - Not supported (EventKit doesn't expose them): subtasks, tags, flagged, sections, attachments, smart lists. Use [remctl](https://github.com/viticci/remctl) if you need those.
 
 ## License

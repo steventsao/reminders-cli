@@ -10,6 +10,14 @@ private let iso: ISO8601DateFormatter = {
 func isoString(_ date: Date) -> String { iso.string(from: date) }
 
 /// Machine-readable view of a reminder.
+struct LocationJSON: Codable {
+    let title: String
+    let latitude: Double
+    let longitude: Double
+    let radius: Double
+    let proximity: String // "arrive" | "leave"
+}
+
 struct ReminderJSON: Codable {
     let id: String
     let title: String
@@ -17,7 +25,10 @@ struct ReminderJSON: Codable {
     let completed: Bool
     let dueDate: String?
     let allDay: Bool
+    let startDate: String?
     let priority: String
+    let recurrence: String?
+    let location: LocationJSON?
     let notes: String?
     let url: String?
     let completionDate: String?
@@ -34,7 +45,20 @@ struct ReminderJSON: Codable {
             dueDate = nil
             allDay = false
         }
+        startDate = r.startDateComponents.flatMap { Calendar.current.date(from: $0) }.map(isoString)
         priority = priorityName(r.priority)
+        recurrence = recurrenceDescription(r)
+        if let alarm = r.alarms?.first(where: { $0.structuredLocation != nil }),
+           let loc = alarm.structuredLocation, let geo = loc.geoLocation {
+            location = LocationJSON(
+                title: loc.title ?? "",
+                latitude: geo.coordinate.latitude,
+                longitude: geo.coordinate.longitude,
+                radius: loc.radius,
+                proximity: alarm.proximity == .leave ? "leave" : "arrive")
+        } else {
+            location = nil
+        }
         notes = (r.notes?.isEmpty == false) ? r.notes : nil
         url = r.url?.absoluteString
         completionDate = r.completionDate.map(isoString)
@@ -71,6 +95,11 @@ func printLine(_ r: EKReminder, showList: Bool) {
     var parts = [checkbox, shortID(r.calendarItemIdentifier), r.title ?? ""]
     var meta: [String] = []
     if let due = dueString(r) { meta.append("due \(due)") }
+    if let recurrence = recurrenceDescription(r) { meta.append("↻ \(recurrence)") }
+    if let alarm = r.alarms?.first(where: { $0.structuredLocation != nil }),
+       let loc = alarm.structuredLocation {
+        meta.append("📍 \(loc.title ?? "location")\(alarm.proximity == .leave ? " (leave)" : "")")
+    }
     if r.priority > 0 { meta.append(priorityName(r.priority)) }
     if showList { meta.append(r.calendar.title) }
     if !meta.isEmpty { parts.append("— " + meta.joined(separator: " — ")) }
@@ -82,6 +111,15 @@ func printDetail(_ r: EKReminder) {
     print("  id:        \(shortID(r.calendarItemIdentifier))")
     print("  list:      \(r.calendar.title)")
     if let due = dueString(r) { print("  due:       \(due)") }
+    if let start = r.startDateComponents.flatMap({ Calendar.current.date(from: $0) }) {
+        print("  start:     \(isoString(start))")
+    }
+    if let recurrence = recurrenceDescription(r) { print("  repeats:   \(recurrence)") }
+    if let alarm = r.alarms?.first(where: { $0.structuredLocation != nil }),
+       let loc = alarm.structuredLocation, let geo = loc.geoLocation {
+        let direction = alarm.proximity == .leave ? "leaving" : "arriving"
+        print("  location:  \(loc.title ?? "") (\(geo.coordinate.latitude), \(geo.coordinate.longitude), \(Int(loc.radius))m, \(direction))")
+    }
     if r.priority > 0 { print("  priority:  \(priorityName(r.priority))") }
     if let url = r.url { print("  url:       \(url.absoluteString)") }
     if let notes = r.notes, !notes.isEmpty { print("  notes:     \(notes)") }

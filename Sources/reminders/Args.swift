@@ -24,12 +24,14 @@ struct Arguments {
 
     static let valueFlags: Set<String> = [
         "list", "due", "priority", "notes", "url", "days", "output", "title",
+        "repeat", "location", "radius", "start",
     ]
     static let boolFlags: Set<String> = [
-        "json", "completed", "all", "force", "no-color", "help", "version",
+        "json", "completed", "all", "force", "no-color", "help", "version", "on-leave",
     ]
     static let shorts: [String: String] = [
         "l": "list", "d": "due", "p": "priority", "o": "output", "f": "force", "n": "notes",
+        "r": "repeat",
     ]
 
     static func parse(_ tokens: [String]) throws -> Arguments {
