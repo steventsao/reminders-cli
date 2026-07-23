@@ -9,14 +9,35 @@ enum Commands {
             print("reminders \(version)")
             return
         }
-        guard let command = argv.first, !command.hasPrefix("-") else {
+        if argv.first == "-h" || argv.first == "--help" {
             print(usage)
+            return
+        }
+        if let first = argv.first, first.hasPrefix("-") {
+            throw CLIError.unknownFlag(first)
+        }
+        guard let command = argv.first else {
+            print(usage)
+            return
+        }
+        // schema is machine-oriented and needs no store access
+        if command == "schema" {
+            print(schemaJSON)
             return
         }
         let args = try Arguments.parse(Array(argv.dropFirst()))
         if args.has("help") {
             print(usage)
             return
+        }
+
+        // Cheap arg validation before touching EventKit/TCC, so agents without
+        // Reminders permission still get precise usage errors.
+        let needsPositional: Set<String> = [
+            "add", "show", "edit", "done", "complete", "undone", "uncomplete", "delete", "rm", "search",
+        ]
+        if needsPositional.contains(command), args.positional.isEmpty {
+            throw CLIError.usage("missing required argument for '\(command)'; see `reminders --help`")
         }
 
         let store = Store()
@@ -321,6 +342,62 @@ enum Commands {
         return try store.resolve(id, in: all)
     }
 
+    // MARK: - schema
+
+    /// Machine-discoverable contract: commands, JSON fields, error codes, env vars.
+    static let schemaJSON = """
+        {
+          "name": "reminders",
+          "version": "\(version)",
+          "commands": {
+            "lists": { "description": "Show all lists", "flags": ["--all", "--json"] },
+            "list": { "aliases": ["ls"], "description": "Show reminders (default: incomplete, all lists)", "args": ["list?"], "flags": ["--list", "--completed", "--all", "--json"] },
+            "add": { "description": "Create a reminder", "args": ["title"], "flags": ["--list", "--due", "--priority", "--notes", "--url", "--start", "--repeat", "--location", "--radius", "--on-leave", "--json"], "returns": "reminder" },
+            "show": { "description": "Show reminder details", "args": ["id"], "flags": ["--json"], "returns": "reminder" },
+            "edit": { "description": "Update a reminder ('clear' removes due/start/repeat/location/url)", "args": ["id", "new title?"], "flags": ["--title", "--list", "--due", "--priority", "--notes", "--url", "--start", "--repeat", "--location", "--radius", "--on-leave", "--json"], "returns": "reminder" },
+            "done": { "aliases": ["complete"], "description": "Mark complete", "args": ["id..."], "flags": ["--json"], "returns": "reminder[]" },
+            "undone": { "aliases": ["uncomplete"], "description": "Mark incomplete", "args": ["id..."], "flags": ["--json"], "returns": "reminder[]" },
+            "delete": { "aliases": ["rm"], "description": "Delete reminders (--force required when stdin is not a TTY)", "args": ["id..."], "flags": ["--force", "--json"], "returns": "reminder[]" },
+            "today": { "description": "Due today or overdue", "flags": ["--json"], "returns": "reminder[]" },
+            "overdue": { "description": "Past due", "flags": ["--json"], "returns": "reminder[]" },
+            "upcoming": { "description": "Due within N days", "args": ["days?"], "flags": ["--days", "--json"], "returns": "reminder[]" },
+            "search": { "description": "Search titles and notes", "args": ["query"], "flags": ["--completed", "--json"], "returns": "reminder[]" },
+            "schema": { "description": "This document" }
+          },
+          "reminder": {
+            "alwaysPresent": {
+              "id": "string — 8-char short id; any unique prefix accepted by id-taking commands",
+              "title": "string",
+              "list": "string — list name",
+              "completed": "boolean",
+              "allDay": "boolean — true when due has no time component",
+              "priority": "\\"none\\" | \\"low\\" | \\"medium\\" | \\"high\\""
+            },
+            "omittedWhenEmpty": {
+              "dueDate": "ISO8601 string",
+              "startDate": "ISO8601 string",
+              "recurrence": "string — e.g. \\"daily\\", \\"weekly (Mon, Wed, Fri)\\", \\"every 2 weeks\\"",
+              "location": "object — { title, latitude, longitude, radius, proximity: \\"arrive\\"|\\"leave\\" }",
+              "notes": "string",
+              "url": "string",
+              "completionDate": "ISO8601 string"
+            }
+          },
+          "errors": {
+            "envelope": "{\\"error\\": {\\"code\\": string, \\"message\\": string, \\"detail\\"?: string}} on stderr when JSON mode is on",
+            "codes": ["usage", "unknown_flag", "missing_value", "invalid_input", "access_denied", "not_found", "ambiguous", "list_not_found", "no_default_list", "internal"],
+            "exitCodes": { "0": "success", "1": "operational error", "2": "bad arguments / usage" }
+          },
+          "output": {
+            "default": "human-readable text, even when piped",
+            "jsonOptIn": ["--json", "-o json", "REMINDERS_JSON=1", "REMINDERS_OUTPUT=json"],
+            "plainOverride": ["--plain", "-o plain"]
+          },
+          "dueDateForms": ["today", "tomorrow", "tonight", "eod", "now", "+3d", "+2w", "+6h", "in 3 hours", "friday", "next friday at 3pm", "5pm", "17:30", "tomorrow 9:30", "2026-08-01", "2026-08-01 09:30", "clear (edit only)"],
+          "repeatForms": ["daily", "weekly", "monthly", "yearly", "weekdays", "every 2 weeks", "every 3 days", "clear (edit only)"]
+        }
+        """
+
     // MARK: - usage
 
     static let usage = """
@@ -346,10 +423,15 @@ enum Commands {
           overdue                        Past due
           upcoming [days]                Due in the next N days (default 7)
           search <query>                 Search titles and notes
+          schema                         Machine-readable command/JSON/error contract
+
+        Output:
+          Default is human-readable text (even when piped). JSON is opt-in:
+          --json / -o json, REMINDERS_JSON=1, or REMINDERS_OUTPUT=json.
+          --plain / -o plain forces text. With JSON on, errors are
+          {"error":{"code","message"}} on stderr; exit 2 = bad args, 1 = operational.
 
         Flags:
-          --json / -o json               JSON output (default when stdout is piped)
-          --plain / -o plain             Human-readable output (default on a TTY)
           -l, --list <name>              Target list
           -d, --due <date>               today, tomorrow, tonight, eod, now, +3d, +2w, +6h,
                                          in 3 hours, friday, next friday at 3pm, 5pm, 17:30,
@@ -361,6 +443,7 @@ enum Commands {
           --radius <meters>              Geofence radius (default 100)
           -f, --force                    Skip delete confirmation
           -h, --help                     Show this help
+          --json / --plain               Output mode (see above)
 
         Examples:
           reminders add "Buy milk" -l Groceries -d "tomorrow 9am" -p high
