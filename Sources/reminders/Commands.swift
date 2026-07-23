@@ -2,7 +2,7 @@ import EventKit
 import Foundation
 
 enum Commands {
-    static let version = "1.0.0"
+    static let version = "0.1.0"
 
     static func run(_ argv: [String]) async throws {
         if argv.first == "--version" {
