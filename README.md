@@ -1,4 +1,4 @@
-# mac-reminders-cli
+# reminders-cli
 
 A fast, minimal-footprint CLI for Apple Reminders. Single native Swift binary, zero dependencies, public EventKit API only — no Full Disk Access, no private frameworks, no helper processes.
 
@@ -33,8 +33,8 @@ This project aims for the intersection: **fast, tiny, safe, scriptable** — and
 Requires macOS 13+ and Xcode Command Line Tools (`xcode-select --install`).
 
 ```sh
-git clone https://github.com/steventsao/mac-reminders-cli.git
-cd mac-reminders-cli
+git clone https://github.com/steventsao/reminders-cli.git
+cd reminders-cli
 make install          # installs to ~/.local/bin (override with PREFIX=/usr/local)
 ```
 

@@ -2,7 +2,7 @@
 import PackageDescription
 
 let package = Package(
-    name: "mac-reminders-cli",
+    name: "reminders-cli",
     platforms: [.macOS(.v13)],
     targets: [
         .executableTarget(name: "reminders", path: "Sources/reminders")
