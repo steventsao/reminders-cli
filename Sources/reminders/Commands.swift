@@ -56,6 +56,7 @@ enum Commands {
         case "overdue": try await overdue(store, args)
         case "upcoming": try await upcoming(store, args)
         case "search": try await search(store, args)
+        case "tags": try await tags(store, args)
         default:
             throw CLIError.usage("unknown command '\(command)'\n\n\(usage)")
         }
@@ -94,8 +95,29 @@ enum Commands {
             reminders = reminders.filter { $0.calendar.calendarIdentifier == cal.calendarIdentifier }
             showList = false
         }
+        reminders = applyTagFilter(reminders, args)
         reminders = applyCompletionFilter(reminders, args)
         try emit(reminders, json: args.wantsJSON, showList: showList)
+    }
+
+    // MARK: - tags
+
+    /// Distinct derived tags with counts (read-only; tags are parsed from titles).
+    private static func tags(_ store: Store, _ args: Arguments) async throws {
+        var counts: [String: Int] = [:]
+        for r in await store.allReminders() {
+            if !args.has("all"), r.isCompleted { continue }
+            for tag in Set(reminderTags(r).map { $0.lowercased() }) {
+                counts[tag, default: 0] += 1
+            }
+        }
+        let sorted = counts.sorted { $0.key < $1.key }
+        if args.wantsJSON {
+            struct TagJSON: Codable { let tag: String; let count: Int }
+            try printJSON(sorted.map { TagJSON(tag: $0.key, count: $0.value) })
+        } else {
+            for (tag, count) in sorted { print("#\(tag) (\(count))") }
+        }
     }
 
     // MARK: - add
@@ -312,6 +334,7 @@ enum Commands {
             (r.title ?? "").localizedCaseInsensitiveContains(query)
                 || (r.notes ?? "").localizedCaseInsensitiveContains(query)
         }
+        reminders = applyTagFilter(reminders, args)
         reminders = applyCompletionFilter(reminders, args)
         try emit(reminders, json: args.wantsJSON, showList: true)
     }
@@ -326,6 +349,12 @@ enum Commands {
 
     private static func dueDate(_ r: EKReminder) -> Date? {
         r.dueDateComponents.flatMap { Calendar.current.date(from: $0) }
+    }
+
+    private static func applyTagFilter(_ reminders: [EKReminder], _ args: Arguments) -> [EKReminder] {
+        guard let tag = args.value("tag") else { return reminders }
+        let needle = tag.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "#"))
+        return reminders.filter { reminderTags($0).contains { $0.lowercased() == needle } }
     }
 
     private static func applyCompletionFilter(_ reminders: [EKReminder], _ args: Arguments) -> [EKReminder] {
@@ -351,7 +380,8 @@ enum Commands {
           "version": "\(version)",
           "commands": {
             "lists": { "description": "Show all lists", "flags": ["--all", "--json"] },
-            "list": { "aliases": ["ls"], "description": "Show reminders (default: incomplete, all lists)", "args": ["list?"], "flags": ["--list", "--completed", "--all", "--json"] },
+            "list": { "aliases": ["ls"], "description": "Show reminders (default: incomplete, all lists)", "args": ["list?"], "flags": ["--list", "--tag", "--completed", "--all", "--json"] },
+            "tags": { "description": "Distinct tags derived from titles, with counts (read-only)", "flags": ["--all", "--json"] },
             "add": { "description": "Create a reminder", "args": ["title"], "flags": ["--list", "--due", "--priority", "--notes", "--url", "--start", "--repeat", "--location", "--radius", "--on-leave", "--json"], "returns": "reminder" },
             "show": { "description": "Show reminder details", "args": ["id"], "flags": ["--json"], "returns": "reminder" },
             "edit": { "description": "Update a reminder ('clear' removes due/start/repeat/location/url)", "args": ["id", "new title?"], "flags": ["--title", "--list", "--due", "--priority", "--notes", "--url", "--start", "--repeat", "--location", "--radius", "--on-leave", "--json"], "returns": "reminder" },
@@ -361,7 +391,7 @@ enum Commands {
             "today": { "description": "Due today or overdue", "flags": ["--json"], "returns": "reminder[]" },
             "overdue": { "description": "Past due", "flags": ["--json"], "returns": "reminder[]" },
             "upcoming": { "description": "Due within N days", "args": ["days?"], "flags": ["--days", "--json"], "returns": "reminder[]" },
-            "search": { "description": "Search titles and notes", "args": ["query"], "flags": ["--completed", "--json"], "returns": "reminder[]" },
+            "search": { "description": "Search titles and notes", "args": ["query"], "flags": ["--tag", "--completed", "--json"], "returns": "reminder[]" },
             "schema": { "description": "This document" }
           },
           "reminder": {
@@ -371,11 +401,14 @@ enum Commands {
               "list": "string — list name",
               "completed": "boolean",
               "allDay": "boolean — true when due has no time component",
-              "priority": "\\"none\\" | \\"low\\" | \\"medium\\" | \\"high\\""
+              "priority": "\\"none\\" | \\"low\\" | \\"medium\\" | \\"high\\"",
+              "tags": "string[] — derived from #tokens in the title; read-only, may be empty",
+              "creationDate": "ISO8601 string — populated on all persisted reminders",
+              "lastModifiedDate": "ISO8601 string — populated on all persisted reminders"
             },
             "omittedWhenEmpty": {
               "dueDate": "ISO8601 string",
-              "startDate": "ISO8601 string",
+              "startDate": "ISO8601 string — note: the sync layer materializes startDate=dueDate on newly created reminders even without --start; treat equality with dueDate as 'not explicitly set'",
               "recurrence": "string — e.g. \\"daily\\", \\"weekly (Mon, Wed, Fri)\\", \\"every 2 weeks\\"",
               "location": "object — { title, latitude, longitude, radius, proximity: \\"arrive\\"|\\"leave\\" }",
               "notes": "string",
@@ -407,7 +440,8 @@ enum Commands {
 
         Commands:
           lists                          Show all lists
-          list, ls [list] [--all|--completed]
+          tags                           Show derived tags with counts (read-only)
+          list, ls [list] [--all|--completed] [--tag name]
                                          Show reminders (default: incomplete, all lists)
           add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]
                       [--start date] [-r pattern] [--location lat,lng] [--radius m] [--on-leave]
@@ -422,7 +456,7 @@ enum Commands {
           today                          Due or overdue today
           overdue                        Past due
           upcoming [days]                Due in the next N days (default 7)
-          search <query>                 Search titles and notes
+          search <query> [--tag name]    Search titles and notes
           schema                         Machine-readable command/JSON/error contract
 
         Output:
@@ -441,6 +475,7 @@ enum Commands {
           --start <date>                 Start date (same forms as --due)
           --location <lat,lng>           Geofence alarm (fires on arrival; --on-leave for departure)
           --radius <meters>              Geofence radius (default 100)
+          --tag <name>                   Filter by tag (derived from #tokens in titles)
           -f, --force                    Skip delete confirmation
           -h, --help                     Show this help
           --json / --plain               Output mode (see above)

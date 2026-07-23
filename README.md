@@ -52,7 +52,8 @@ Make sure `~/.local/bin` is on your `PATH`. On first run, macOS will ask for Rem
 
 ```console
 reminders lists                            # all lists (with counts via --all or --json)
-reminders list [list] [--completed|--all]  # reminders (default: incomplete, all lists)
+reminders tags                             # derived tags with counts (read-only)
+reminders list [list] [--completed|--all] [--tag name]
 reminders add <title> [-l list] [-d due] [-p priority] [--notes text] [--url url]
                 [--start date] [-r pattern] [--location lat,lng] [--radius m] [--on-leave]
 reminders show <id>                        # full details
@@ -94,7 +95,7 @@ Exit codes: `0` success, `1` operational error (not found, access denied…), `2
 
 | Always present | Omitted when empty |
 |---|---|
-| `id`, `title`, `list`, `completed`, `allDay`, `priority` | `dueDate`, `startDate`, `recurrence`, `location`, `notes`, `url`, `completionDate` |
+| `id`, `title`, `list`, `completed`, `allDay`, `priority`, `tags`, `creationDate`, `lastModifiedDate` | `dueDate`, `startDate`, `recurrence`, `location`, `notes`, `url`, `completionDate` |
 
 `delete` refuses to prompt when stdin isn't a terminal — pass `--force` in scripts.
 
@@ -132,6 +133,20 @@ Timed dues get a matching alert; date-only dues become all-day reminders.
 ### Start dates
 
 `--start <date>` (same date forms as `--due`) sets the reminder's start date; `--start clear` on `edit` removes it. Exposed as `startDate` in JSON.
+
+> **Known platform behavior:** the Reminders sync layer materializes `startDate = dueDate` on newly created reminders even when `--start` was never passed (this happens inside EventKit, not this CLI). Treat `startDate == dueDate` as "not explicitly set".
+
+### Tags (read-only, derived)
+
+Reminders renders tags inline in titles, so they're readable through EventKit with no extra permissions. This CLI parses them with a strict rule (`#` at start or after whitespace, first char a letter — URL fragments and `#1`-style numbers are excluded):
+
+```console
+$ reminders tags                  # distinct tags with counts
+$ reminders list --tag baby       # filter by tag
+$ reminders list --json | jq '.[].tags'
+```
+
+Tags are **read-only and derived** — creating, renaming, or deleting tags requires private APIs, which this project deliberately avoids. Derived tags reflect whatever is in the title.
 
 ## Examples
 

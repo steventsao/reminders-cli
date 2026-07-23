@@ -32,6 +32,15 @@ Do not retry in a loop; permission requires a human click.
   `has("dueDate")` / `.dueDate // "none"` style access, not truthiness of a present key.
 - Dates are ISO8601 strings (`dueDate`), `allDay: true` means a date-only due.
 - `priority` is one of `"none" | "low" | "medium" | "high"`.
+- `creationDate` / `lastModifiedDate` are always populated — use `creationDate` for
+  "what did I add recently", dedup, and crash reconciliation; most reminders have no
+  `dueDate`, so never rely on due for ordering.
+- `startDate` caveat: the sync layer materializes `startDate = dueDate` on newly
+  created reminders even when `--start` was never passed. Treat `startDate == dueDate`
+  as "not explicitly set" — do not read user intent into it.
+- `tags` is a **derived, read-only** array parsed from `#tokens` in the title
+  (Reminders renders tags inline). There is no tag write API — do not attempt to
+  create/rename/delete tags; report that as an EventKit limitation.
 
 ## IDs
 
@@ -48,8 +57,13 @@ id=$(reminders add "Ship v1" -l Work -d "friday at 3pm" -p high --json | jq -r .
 # Read
 reminders today --json
 reminders list Work --json
+reminders list --tag baby --json          # filter by derived tag
+reminders tags --json                     # enumerate all tags with counts
 reminders search "invoice" --json
 reminders show "$id" --json
+
+# recency triage (no due dates needed)
+reminders list --all --json | jq 'sort_by(.creationDate) | reverse | .[:10][] | {title, creationDate}'
 
 # Mutate (returns the affected object(s) as JSON)
 reminders edit "$id" -d "+3d" --json

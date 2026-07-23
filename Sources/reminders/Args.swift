@@ -34,7 +34,7 @@ struct Arguments {
 
     static let valueFlags: Set<String> = [
         "list", "due", "priority", "notes", "url", "days", "output", "title",
-        "repeat", "location", "radius", "start",
+        "repeat", "location", "radius", "start", "tag",
     ]
     static let boolFlags: Set<String> = [
         "json", "plain", "completed", "all", "force", "no-color", "help", "version", "on-leave",

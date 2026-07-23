@@ -31,6 +31,9 @@ struct ReminderJSON: Codable {
     let location: LocationJSON?
     let notes: String?
     let url: String?
+    let tags: [String] // derived from the title, read-only
+    let creationDate: String?
+    let lastModifiedDate: String?
     let completionDate: String?
 
     init(_ r: EKReminder) {
@@ -61,6 +64,9 @@ struct ReminderJSON: Codable {
         }
         notes = (r.notes?.isEmpty == false) ? r.notes : nil
         url = r.url?.absoluteString
+        tags = reminderTags(r)
+        creationDate = r.creationDate.map(isoString)
+        lastModifiedDate = r.lastModifiedDate.map(isoString)
         completionDate = r.completionDate.map(isoString)
     }
 }
